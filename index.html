@@ -1,0 +1,462 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Demo Delivery Map - Geolocation & Search Bias</title>
+    <link
+      rel="stylesheet"
+      href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <style>
+      body {
+        font-family: Arial, sans-serif;
+        margin: 0;
+        padding: 20px;
+        background-color: #f4f7f6;
+      }
+      h2 {
+        color: #333;
+      }
+      #map {
+        height: 500px;
+        width: 100%;
+        border-radius: 8px;
+        margin-top: 15px;
+        box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
+        z-index: 1;
+      }
+      .control-panel {
+        padding: 15px;
+        background: white;
+        border-radius: 8px;
+        box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+        display: flex;
+        gap: 20px;
+        flex-wrap: wrap;
+      }
+
+      .autocomplete-container {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        flex: 1;
+        min-width: 250px;
+      }
+      .autocomplete-container label {
+        font-weight: bold;
+        margin-bottom: 5px;
+      }
+      .autocomplete-container input {
+        padding: 10px;
+        border: 1px solid #ccc;
+        border-radius: 4px;
+        font-size: 14px;
+        width: 100%;
+        box-sizing: border-box;
+      }
+
+      .suggestion-list {
+        position: absolute;
+        top: 65px;
+        left: 0;
+        right: 0;
+        background: white;
+        border: 1px solid #ccc;
+        border-radius: 4px;
+        box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+        z-index: 1000;
+        max-height: 250px;
+        overflow-y: auto;
+        list-style: none;
+        padding: 0;
+        margin: 0;
+        display: none;
+      }
+      .suggestion-list li {
+        padding: 10px;
+        cursor: pointer;
+        border-bottom: 1px solid #eee;
+        font-size: 14px;
+      }
+      .suggestion-list li:hover {
+        background-color: #f0f8ff;
+      }
+
+      button.reset-btn {
+        padding: 10px 20px;
+        background: #dc3545;
+        color: white;
+        border: none;
+        border-radius: 4px;
+        cursor: pointer;
+        font-weight: bold;
+        height: 40px;
+        align-self: flex-end;
+      }
+      .result-box {
+        margin-top: 15px;
+        padding: 15px;
+        background: #e9ecef;
+        border-radius: 8px;
+        font-size: 16px;
+        display: none;
+      }
+      .my-location-btn {
+        margin-top: 15px;
+        padding: 10px 15px;
+        background: #007bff;
+        color: white;
+        border: none;
+        border-radius: 4px;
+        cursor: pointer;
+        font-weight: bold;
+      }
+    </style>
+  </head>
+  <body>
+    <h2>Hệ thống giao hàng (Tự động vị trí & Gợi ý thông minh)</h2>
+
+    <div class="control-panel">
+      <div class="autocomplete-container">
+        <label style="color: #28a745">📦 Điểm lấy hàng (Màu xanh)</label>
+        <input
+          type="text"
+          id="pickupInput"
+          placeholder="Gõ tên đường, phường, quận..."
+          oninput="handleInput('pickup')"
+        />
+        <ul id="pickupList" class="suggestion-list"></ul>
+      </div>
+
+      <div class="autocomplete-container">
+        <label style="color: #dc3545">🏠 Điểm giao hàng (Màu đỏ)</label>
+        <input
+          type="text"
+          id="dropoffInput"
+          placeholder="Gõ tên đường, phường, quận..."
+          oninput="handleInput('dropoff')"
+        />
+        <ul id="dropoffList" class="suggestion-list"></ul>
+      </div>
+
+      <button class="reset-btn" onclick="resetMap()">Làm mới</button>
+    </div>
+
+    <button class="my-location-btn" onclick="requestUserLocation()">
+      📍 Trở về vị trí của tôi
+    </button>
+
+    <div id="resultBox" class="result-box"></div>
+    <div id="map"></div>
+
+    <script>
+      // Mặc định trung tâm bản đồ
+      const map = L.map("map").setView([16.0614, 108.2268], 13);
+      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png").addTo(
+        map,
+      );
+
+      const greenIcon = new L.Icon({
+        iconUrl:
+          "https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-2x-green.png",
+        shadowUrl:
+          "https://cdnjs.cloudflare.com/ajax/libs/leaflet/0.7.7/images/marker-shadow.png",
+        iconSize: [25, 41],
+        iconAnchor: [12, 41],
+        popupAnchor: [1, -34],
+      });
+      const redIcon = new L.Icon({
+        iconUrl:
+          "https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-2x-red.png",
+        shadowUrl:
+          "https://cdnjs.cloudflare.com/ajax/libs/leaflet/0.7.7/images/marker-shadow.png",
+        iconSize: [25, 41],
+        iconAnchor: [12, 41],
+        popupAnchor: [1, -34],
+      });
+      const blueIcon = new L.Icon({
+        iconUrl:
+          "https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-2x-blue.png",
+        shadowUrl:
+          "https://cdnjs.cloudflare.com/ajax/libs/leaflet/0.7.7/images/marker-shadow.png",
+        iconSize: [25, 41],
+        iconAnchor: [12, 41],
+        popupAnchor: [1, -34],
+      });
+
+      let pickupMarker = null;
+      let dropoffMarker = null;
+      let userLocationMarker = null;
+      // Lưu nhiều tuyến đường để shipper có thể chọn
+      let routeLayers = [];
+      let selectedRouteIndex = 0;
+      let currentRoutes = [];
+
+      // --- BIẾN LƯU VỊ TRÍ NGƯỜI DÙNG ---
+      let myCurrentLocation = null;
+
+      // 1. HÀM XIN QUYỀN TRUY CẬP VỊ TRÍ
+      function requestUserLocation() {
+        if (navigator.geolocation) {
+          navigator.geolocation.getCurrentPosition(
+            (position) => {
+              myCurrentLocation = {
+                lat: position.coords.latitude,
+                lon: position.coords.longitude,
+              };
+
+              // Zoom map về vị trí người dùng
+              map.setView([myCurrentLocation.lat, myCurrentLocation.lon], 15);
+
+              // Cắm cờ màu xanh dương cho user
+              if (userLocationMarker) map.removeLayer(userLocationMarker);
+              userLocationMarker = L.marker(
+                [myCurrentLocation.lat, myCurrentLocation.lon],
+                { icon: blueIcon },
+              )
+                .addTo(map)
+                .bindPopup("<b>📍 Bạn đang ở đây</b>")
+                .openPopup();
+            },
+            (error) => {
+              console.warn("Người dùng từ chối cấp quyền hoặc có lỗi:", error);
+            },
+          );
+        } else {
+          alert("Trình duyệt của bạn không hỗ trợ định vị!");
+        }
+      }
+
+      // Tự động gọi xin quyền vị trí ngay khi vừa load web xong
+      window.onload = () => {
+        requestUserLocation();
+      };
+
+      // 2. Kỹ thuật Debounce
+      let debounceTimer;
+
+      function handleInput(type) {
+        clearTimeout(debounceTimer);
+        const query = document.getElementById(type + "Input").value;
+        const listElement = document.getElementById(type + "List");
+
+        if (query.length < 3) {
+          listElement.style.display = "none";
+          return;
+        }
+
+        debounceTimer = setTimeout(
+          () => fetchSuggestions(query, type, listElement),
+          500,
+        );
+      }
+
+      // 3. Gọi API Nominatim + ƯU TIÊN VỊ TRÍ HIỆN TẠI (VIEWBOX)
+      async function fetchSuggestions(query, type, listElement) {
+        try {
+          // Base API URL
+          let apiUrl = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&limit=5&countrycodes=vn`;
+
+          // Nếu đã lấy được vị trí người dùng -> Ưu tiên kết quả quanh khu vực đó
+          if (myCurrentLocation) {
+            // Tạo một khung hộp (Bounding Box) bán kính khoảng 15-20km xung quanh người dùng
+            const delta = 0.15;
+            const left = myCurrentLocation.lon - delta;
+            const right = myCurrentLocation.lon + delta;
+            const top = myCurrentLocation.lat + delta;
+            const bottom = myCurrentLocation.lat - delta;
+
+            // Thêm viewbox vào API. bounded=0 nghĩa là: "Ưu tiên trong hộp này, nếu không có mới tìm chỗ khác"
+            apiUrl += `&viewbox=${left},${top},${right},${bottom}&bounded=0`;
+          }
+
+          const response = await fetch(apiUrl);
+          const data = await response.json();
+
+          listElement.innerHTML = "";
+
+          if (data.length === 0) {
+            listElement.innerHTML =
+              '<li style="color:red;">Không tìm thấy địa chỉ phù hợp</li>';
+          } else {
+            data.forEach((item) => {
+              const li = document.createElement("li");
+              li.innerText = item.display_name;
+              li.onclick = () => selectSuggestion(type, item, listElement);
+              listElement.appendChild(li);
+            });
+          }
+
+          listElement.style.display = "block";
+        } catch (error) {
+          console.error("Lỗi khi tìm kiếm:", error);
+        }
+      }
+
+      // 4. Các hàm còn lại giữ nguyên
+      function selectSuggestion(type, item, listElement) {
+        document.getElementById(type + "Input").value = item.display_name;
+        listElement.style.display = "none";
+        const lat = parseFloat(item.lat);
+        const lon = parseFloat(item.lon);
+        setMarkerAndCheckRoute(type, lat, lon, item.display_name);
+        map.setView([lat, lon], 15);
+      }
+
+      map.on("click", async function (e) {
+        const lat = e.latlng.lat;
+        const lon = e.latlng.lng;
+        let type = "";
+
+        if (!pickupMarker) type = "pickup";
+        else if (!dropoffMarker) type = "dropoff";
+        else return;
+
+        const response = await fetch(
+          `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}`,
+        );
+        const data = await response.json();
+        const addressName = data.display_name || "Địa chỉ không xác định";
+
+        document.getElementById(type + "Input").value = addressName;
+        setMarkerAndCheckRoute(type, lat, lon, addressName);
+      });
+
+      function setMarkerAndCheckRoute(type, lat, lon, popupText) {
+        if (type === "pickup") {
+          if (pickupMarker) map.removeLayer(pickupMarker);
+          pickupMarker = L.marker([lat, lon], { icon: greenIcon })
+            .addTo(map)
+            .bindPopup(`<b>📦 Lấy hàng:</b><br>${popupText}`)
+            .openPopup();
+        } else {
+          if (dropoffMarker) map.removeLayer(dropoffMarker);
+          dropoffMarker = L.marker([lat, lon], { icon: redIcon })
+            .addTo(map)
+            .bindPopup(`<b>🏠 Giao hàng:</b><br>${popupText}`)
+            .openPopup();
+        }
+
+        if (pickupMarker && dropoffMarker) {
+          calculateAndDrawRoute(
+            pickupMarker.getLatLng(),
+            dropoffMarker.getLatLng(),
+          );
+        }
+      }
+
+      async function calculateAndDrawRoute(start, end) {
+        const resultBox = document.getElementById("resultBox");
+        resultBox.style.display = "block";
+        resultBox.innerHTML = "<em>Đang tính toán lộ trình và giá tiền...</em>";
+
+        try {
+          const response = await fetch(
+            `http://localhost:3000/api/route?startLon=${start.lng}&startLat=${start.lat}&endLon=${end.lng}&endLat=${end.lat}`,
+          );
+          const data = await response.json();
+
+          if (data.error) throw new Error(data.error);
+          if (!data.routes || data.routes.length === 0) {
+            throw new Error("Không tìm thấy lộ trình nào");
+          }
+
+          // Lưu routes hiện tại và reset lựa chọn về lộ trình 1
+          currentRoutes = data.routes;
+          selectedRouteIndex = 0;
+
+          // Xóa tất cả các tuyến cũ khỏi bản đồ
+          routeLayers.forEach((layer) => map.removeLayer(layer));
+          routeLayers = [];
+
+          const colors = ["#007bff", "#28a745", "#ffc107"];
+
+          data.routes.forEach((route, index) => {
+            const layer = L.geoJSON(route.routeGeometry, {
+              style: {
+                color: colors[index % colors.length],
+                weight: index === 0 ? 6 : 4,
+                opacity: index === 0 ? 0.9 : 0.6,
+              },
+            }).addTo(map);
+            routeLayers.push(layer);
+          });
+
+          // Fit map theo tuyến đầu tiên
+          map.fitBounds(routeLayers[0].getBounds(), { padding: [50, 50] });
+
+          // Hiển thị danh sách lộ trình để chọn
+          renderRouteOptions(currentRoutes);
+        } catch (error) {
+          console.error(error);
+          resultBox.innerHTML = `<span style="color:red;">Không thể tìm thấy đường đi giữa 2 điểm này!</span>`;
+        }
+      }
+
+      function renderRouteOptions(routes) {
+        const resultBox = document.getElementById("resultBox");
+        let html = "<strong>Chọn lộ trình:</strong><br/>";
+
+        routes.forEach((route, index) => {
+          html += `
+          <div style="margin-top:8px; cursor:pointer; padding:6px; border-radius:4px; background:${index === selectedRouteIndex ? "#d1ecf1" : "transparent"}"
+               onclick="selectRoute(${index})">
+            <span style="font-weight:bold;">Lộ trình ${index + 1}</span> -
+            ${route.distanceKm} km, ${route.durationMins} phút,
+            <span style="color:#28a745; font-weight:bold;">
+              ${route.shippingFee.toLocaleString("vi-VN")} VNĐ
+            </span>
+          </div>
+        `;
+        });
+
+        resultBox.innerHTML = html;
+      }
+
+      function selectRoute(index) {
+        selectedRouteIndex = index;
+        routeLayers.forEach((layer, i) => {
+          layer.setStyle({
+            weight: i === index ? 7 : 4,
+            opacity: i === index ? 0.95 : 0.4,
+          });
+        });
+        // Cập nhật lại danh sách hiển thị để background đúng với route đang chọn
+        if (currentRoutes && currentRoutes.length > 0) {
+          renderRouteOptions(currentRoutes);
+        }
+      }
+
+      document.addEventListener("click", function (event) {
+        if (!event.target.closest(".autocomplete-container")) {
+          document.getElementById("pickupList").style.display = "none";
+          document.getElementById("dropoffList").style.display = "none";
+        }
+      });
+
+      function resetMap() {
+        if (pickupMarker) map.removeLayer(pickupMarker);
+        if (dropoffMarker) map.removeLayer(dropoffMarker);
+        // Xóa toàn bộ các tuyến đường hiện tại
+        routeLayers.forEach((layer) => map.removeLayer(layer));
+        routeLayers = [];
+        pickupMarker = null;
+        dropoffMarker = null;
+
+        document.getElementById("pickupInput").value = "";
+        document.getElementById("dropoffInput").value = "";
+        document.getElementById("pickupList").style.display = "none";
+        document.getElementById("dropoffList").style.display = "none";
+        document.getElementById("resultBox").style.display = "none";
+
+        // Nếu có vị trí hiện tại thì reset về vị trí đó, không thì về mặc định
+        if (myCurrentLocation) {
+          map.setView([myCurrentLocation.lat, myCurrentLocation.lon], 15);
+        } else {
+          map.setView([16.0614, 108.2268], 13);
+        }
+      }
+    </script>
+  </body>
+</html>
